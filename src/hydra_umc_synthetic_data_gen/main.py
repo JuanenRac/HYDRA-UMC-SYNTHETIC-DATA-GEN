@@ -53,6 +53,7 @@ from .scenarios import (
 )
 from .scene import DEFAULT_LABELS, DEFECT_LABEL, FIXED_CLASSES, Scene, generate_scene
 from .shapes import CatalogError, Catalog, Silhouette, load_catalog, top_silhouettes
+from .oracle import PARITIES, episode_issues, oracle_issues, seed_matches, seed_with_parity
 from .split import LAYOUTS, SPLIT_FILES, assign_splits, parse_split, split_names, write_splits
 from .tfrecord import export_tfrecord
 from .validate import ValidationIssue, validate_dataset
@@ -275,6 +276,8 @@ def _run_generate(args: argparse.Namespace) -> int:
                 f"{args.count} scene(s) of {args.width}x{args.height} would take about {total_bytes / 1024**3:.1f} GiB "
                 f"of images, over the {MAX_DATASET_BYTES // 1024**3} GiB limit - lower --count, --width or --height"
             )
+    if args.seed is not None and not seed_matches(args.seed, args.seed_parity):
+        errors.append(f"--seed {args.seed} is not {args.seed_parity}: --seed-parity keeps the seeds of two runs apart")
     if errors:
         for message in errors:
             print(f"error: {message}", file=sys.stderr)
@@ -293,7 +296,7 @@ def _run_generate(args: argparse.Namespace) -> int:
         return 2
 
     # Without --seed one is drawn and recorded, so the dataset can always be reproduced.
-    base_seed = args.seed if args.seed is not None else secrets.randbits(31)
+    base_seed = args.seed if args.seed is not None else seed_with_parity(secrets.randbits(31), args.seed_parity)
 
     # the parts depend only on the seed and the number of scenes, so they are known before anything is rendered and each image can go to its folder
     parts = assign_splits(args.count, base_seed, fractions) if fractions is not None else None
@@ -313,6 +316,23 @@ def _run_generate(args: argparse.Namespace) -> int:
     else:
         scenes = [_make_scene(task) for task in tasks]
 
+    dropped: list[str] = []
+    if args.oracle_filter and plan is not None:
+        # only the episodes that the independent solver reproduces stay: the others are removed (their names keep their numbers, so the rest can be made again)
+        kept_indexes = []
+        for index, (name, _, extra) in enumerate(scenes):
+            if episode_issues(name, extra, plan, args.width, args.height):
+                dropped.append(name)
+                (images_dir / part_of_index[index] / name if ultralytics else images_dir / name).unlink(missing_ok=True)
+            else:
+                kept_indexes.append(index)
+        if not kept_indexes:
+            print(f"error: the oracle solved none of the {args.count} episode(s); nothing is left to write", file=sys.stderr)
+            return 1
+        if parts is not None and dropped:
+            position = {index: place for place, index in enumerate(kept_indexes)}
+            parts = {name: sorted(position[i] for i in indexes if i in position) for name, indexes in parts.items()}
+        scenes = [scenes[i] for i in kept_indexes]
     extras = {name: extra for name, _, extra in scenes}
     dataset = Dataset(scenes=tuple((name, scene) for name, scene, _ in scenes), classes=classes)
     expected_labels = classes if classes is not None else tuple(dict.fromkeys(
@@ -347,7 +367,7 @@ def _run_generate(args: argparse.Namespace) -> int:
         layout=args.layout,
         image_parts=image_parts,
         realism=realism.describe() if realism is not None and realism.enabled else None,
-        scenario=_with_ambiguous_count(scenario, extras),
+        scenario=_with_oracle_filter(_with_ambiguous_count(scenario, extras), dropped, args.oracle_filter),
         generator_version=get_version(),
         image_format=args.image_format,
         seed_source="given" if args.seed is not None else "drawn",
@@ -360,7 +380,9 @@ def _run_generate(args: argparse.Namespace) -> int:
         print("Split: " + ", ".join(f"{name}={len(idx)}" for name, idx in parts.items()))
 
     total_components = sum(len(scene.components) for _, scene in dataset.scenes)
-    print(f"Generated {args.count} scene(s) -> {images_dir}")
+    print(f"Generated {len(dataset.scenes)} scene(s) -> {images_dir}")
+    if dropped:
+        print(f"Oracle filter: {len(dropped)} episode(s) left out because the independent solver did not reproduce them: {', '.join(dropped)}")
     print(f"Total labeled components (incl. defects): {total_components}")
     print(f"Annotations exported as: {args.format}")
     if args.tfrecord:
@@ -378,6 +400,13 @@ def _run_generate(args: argparse.Namespace) -> int:
 
     print("Validation: OK (scene bounds, image integrity, label distribution, exported files against the manifest)")
     return 0
+
+
+def _with_oracle_filter(scenario: dict | None, dropped: list[str], active: bool) -> dict | None:
+    """With the oracle filter on, the manifest says how many episodes it left out."""
+    if scenario is None or not active:
+        return scenario
+    return {**scenario, "oracle_filter": {"dropped": len(dropped)}}
 
 
 def _with_ambiguous_count(scenario: dict | None, extras: dict[str, dict]) -> dict | None:
@@ -570,6 +599,8 @@ def _run_calibration(args: argparse.Namespace) -> int:
 
 def _run_verify(args: argparse.Namespace) -> int:
     issues = verify_output(args.out)
+    if args.oracle:
+        issues = list(issues) + oracle_issues(args.out)
     if args.regenerate:
         problems, notes = _regenerate_check(args.out, args)
         for note in notes:
@@ -656,6 +687,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON file (off unless it says enabled: true) with rectangular zones: stylised people are placed in and out of them; zones.json says where and what a safety system should do.",
     )
 
+    generate_parser.add_argument(
+        "--seed-parity", choices=PARITIES, default="any",
+        help="Only seeds of this parity (even or odd) are used: a --seed of the other parity is refused and a drawn seed is moved to the parity, so a training run and an evaluation run never share a seed.",
+    )
+
+    generate_parser.add_argument(
+        "--oracle-filter", action="store_true",
+        help="With --servoing-config or --safety-config: solve every episode again with the independent solver while generating and leave out (image included) the ones it cannot reproduce. Off by default.",
+    )
+
     calibration_parser = subparsers.add_parser(
         "calibration", help="A set of PNG images, without labels, for the quantization of a model (a few hundred at the size of its input)."
     )
@@ -676,6 +717,10 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument(
         "--regenerate", action="store_true",
         help="Also make every image again from the seed of the manifest and compare the checksums. A dataset made with scenario files needs the same files again.",
+    )
+    verify_parser.add_argument(
+        "--oracle", action="store_true",
+        help="Also solve every episode of zones.json and poses.json again with an independent solver and fail on a label it cannot reproduce.",
     )
     for option in SCENARIO_FILE_OPTIONS:
         verify_parser.add_argument("--" + option.replace("_", "-"), default=None, metavar="FILE", help="With --regenerate: the same file the dataset was generated with.")
