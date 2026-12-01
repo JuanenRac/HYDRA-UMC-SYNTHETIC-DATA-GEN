@@ -98,26 +98,31 @@ def _safety_issues(zones: dict, width: int, height: int) -> list[ValidationIssue
     if not isinstance(images, dict):
         return [ValidationIssue("oracle_unreadable", "zones.json has no images")]
     for name in sorted(images):
-        record = images[name]
-        people = record.get("people") if isinstance(record, dict) else None
-        if not isinstance(people, list):
-            issues.append(ValidationIssue("oracle_unsolved", f"{name}: the record has no list of people"))
+        issues.extend(_safety_image_issues(name, images[name], rects, float(min_overlap), float(band) if _is_number(band) else None, width, height))
+    return issues
+
+
+def _safety_image_issues(name: str, record: object, rects: dict, min_overlap: float, band: float | None, width: int, height: int) -> list[ValidationIssue]:
+    """One episode of the safety scenario: the overlaps and the action solved again from its boxes."""
+    issues: list[ValidationIssue] = []
+    people = record.get("people") if isinstance(record, dict) else None
+    if not isinstance(record, dict) or not isinstance(people, list):
+        return [ValidationIssue("oracle_unsolved", f"{name}: the record has no list of people")]
+    pairs: list[tuple[str, float]] = []
+    for index, person in enumerate(people):
+        box = person.get("box") if isinstance(person, dict) else None
+        if not (isinstance(box, (list, tuple)) and len(box) == 4 and all(_is_number(v) for v in box)):
+            issues.append(ValidationIssue("oracle_unsolved", f"{name}: person {index} has no usable box"))
             continue
-        pairs: list[tuple[str, float]] = []
-        for index, person in enumerate(people):
-            box = person.get("box") if isinstance(person, dict) else None
-            if not (isinstance(box, list) and len(box) == 4 and all(_is_number(v) for v in box)):
-                issues.append(ValidationIssue("oracle_unsolved", f"{name}: person {index} has no usable box"))
-                continue
-            stored = person.get("overlap", {})
-            for zone_name, (kind, rect) in rects.items():
-                again = _area_overlap(box, rect, width, height)
-                pairs.append((kind, again))
-                if not isinstance(stored, dict) or not _is_number(stored.get(zone_name)) or abs(stored[zone_name] - again) > _OVERLAP_TOLERANCE:
-                    issues.append(ValidationIssue("oracle_unsolved", f"{name}: person {index} against zone {zone_name!r}: recorded {stored.get(zone_name) if isinstance(stored, dict) else None}, solved {again:.4f}"))
-        expected = _action(pairs, float(min_overlap), float(band) if _is_number(band) else None)
-        if record.get("expected_action") != expected:
-            issues.append(ValidationIssue("oracle_unsolved", f"{name}: recorded action {record.get('expected_action')!r}, solved {expected!r}"))
+        stored = person.get("overlap", {})
+        for zone_name, (kind, rect) in rects.items():
+            again = _area_overlap(box, rect, width, height)
+            pairs.append((kind, again))
+            if not isinstance(stored, dict) or not _is_number(stored.get(zone_name)) or abs(stored[zone_name] - again) > _OVERLAP_TOLERANCE:
+                issues.append(ValidationIssue("oracle_unsolved", f"{name}: person {index} against zone {zone_name!r}: recorded {stored.get(zone_name) if isinstance(stored, dict) else None}, solved {again:.4f}"))
+    expected = _action(pairs, min_overlap, band)
+    if record.get("expected_action") != expected:
+        issues.append(ValidationIssue("oracle_unsolved", f"{name}: recorded action {record.get('expected_action')!r}, solved {expected!r}"))
     return issues
 
 
@@ -143,34 +148,97 @@ def _pose_issues(poses: dict, width: int, height: int) -> list[ValidationIssue]:
     if not isinstance(camera, dict) or not isinstance(images, dict) or not all(_is_number(camera.get(k)) for k in ("fx", "fy", "cx", "cy")):
         return [ValidationIssue("oracle_unreadable", "poses.json has no usable camera or images")]
     for name in sorted(images):
-        for index, item in enumerate(images[name] if isinstance(images[name], list) else []):
-            where = f"{name}: object {index}"
-            t, q, rpy = (item.get(k) if isinstance(item, dict) else None for k in ("translation_m", "rotation_quaternion_wxyz", "rotation_rpy_deg"))
-            if not all(isinstance(v, list) and all(_is_number(x) for x in v) for v in (t, q, rpy)) or len(t) != 3 or len(q) != 4 or len(rpy) != 3:
-                issues.append(ValidationIssue("oracle_unsolved", f"{where}: the pose is not three numbers, four numbers and three numbers"))
+        issues.extend(_pose_image_issues(name, images[name], camera, width, height))
+    return issues
+
+
+def _pose_image_issues(name: str, items: object, camera: dict, width: int, height: int) -> list[ValidationIssue]:
+    """One episode of the servoing scenario: every pose of the image solved again."""
+    issues: list[ValidationIssue] = []
+    for index, item in enumerate(items if isinstance(items, list) else []):
+        where = f"{name}: object {index}"
+        t, q, rpy = (item.get(k) if isinstance(item, dict) else None for k in ("translation_m", "rotation_quaternion_wxyz", "rotation_rpy_deg"))
+        if not all(isinstance(v, (list, tuple)) and all(_is_number(x) for x in v) for v in (t, q, rpy)) or len(t) != 3 or len(q) != 4 or len(rpy) != 3:
+            issues.append(ValidationIssue("oracle_unsolved", f"{where}: the pose is not three numbers, four numbers and three numbers"))
+            continue
+        if abs(math.sqrt(sum(c * c for c in q)) - 1.0) > 1e-6:
+            issues.append(ValidationIssue("oracle_unsolved", f"{where}: the quaternion is not a unit quaternion"))
+        again = _quaternion_zyx(*(math.radians(a) for a in rpy))
+        sign = 1.0 if sum(a * b for a, b in zip(again, q, strict=True)) >= 0 else -1.0
+        if max(abs(sign * a - b) for a, b in zip(again, q, strict=True)) > _QUATERNION_TOLERANCE:
+            issues.append(ValidationIssue("oracle_unsolved", f"{where}: the quaternion does not follow from the roll, pitch and yaw"))
+        if t[2] <= 0:
+            issues.append(ValidationIssue("oracle_unsolved", f"{where}: the part is not in front of the camera"))
+            continue
+        u = camera["fx"] * t[0] / t[2] + camera["cx"]
+        v = camera["fy"] * t[1] / t[2] + camera["cy"]
+        if not (0 <= u <= width and 0 <= v <= height):
+            issues.append(ValidationIssue("oracle_unsolved", f"{where}: the origin of the part projects to ({u:.1f}, {v:.1f}), outside the {width}x{height} image"))
+    return issues
+
+
+def episode_issues(name: str, extra: dict, plan: object, width: int, height: int) -> list[ValidationIssue]:
+    """The oracle for ONE episode while the dataset is generated: the scenario records of a scene (`extra`, as `_make_scene` returns them) solved
+    again with `plan` (the servoing and safety settings); an empty list means the episode is solved and kept. A scene without scenario records has
+    nothing to solve here: its boxes are read by `box_issues` once the labels are written."""
+    from .scenarios import camera_intrinsics  # the camera is an input of the episode, not the arithmetic of its labels
+
+    issues: list[ValidationIssue] = []
+    servoing, safety = getattr(plan, "servoing", None), getattr(plan, "safety", None)
+    if servoing is not None and "poses" in extra:
+        camera = camera_intrinsics(servoing, width, height)
+        issues.extend(_pose_image_issues(name, extra["poses"], camera, width, height))
+    if safety is not None:
+        rects = {z.name: (z.kind, list(z.rect)) for z in safety.zones}
+        issues.extend(_safety_image_issues(name, extra.get("safety", {"people": [], "expected_action": "clear"}), rects, float(safety.min_overlap),
+                                           float(safety.ambiguous_below) if safety.ambiguous_below is not None else None, width, height))
+    return issues
+
+
+# -- boxes (every scenario) ---------------------------------------------------------------------------------------------
+
+def _box_issues(folder: Path, manifest: dict, width: int, height: int) -> list[ValidationIssue]:
+    """The YOLO boxes of every scene read again as pixels: each must hold at least 2 x 2 pixels, lie inside the image and be as many as the
+    manifest says; the class must be one of the manifest. It applies to every scenario (plain, catalog, classes of a model, servoing, safety)."""
+    issues: list[ValidationIssue] = []
+    classes, scenes = manifest.get("classes"), manifest.get("scenes")
+    if manifest.get("format", "both") not in ("yolo", "both") or not isinstance(scenes, list) or not isinstance(classes, list):
+        return issues
+    for scene in scenes:
+        if not isinstance(scene, dict) or not isinstance(scene.get("image"), str):
+            continue
+        stem = Path(scene["image"]).stem
+        part = scene.get("split") if manifest.get("layout") == "ultralytics" and isinstance(scene.get("split"), str) else ""
+        path = folder / "labels" / part / f"{stem}.txt"
+        try:
+            lines = [line.split() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        except OSError:
+            continue  # a missing file is the business of `verify`, not of the oracle
+        expected = scene.get("num_components")
+        if isinstance(expected, int) and expected != len(lines):
+            issues.append(ValidationIssue("oracle_unsolved", f"{stem}: {len(lines)} box(es) in the labels, the manifest says {expected}"))
+        for number, fields in enumerate(lines, 1):
+            try:
+                class_id, cx, cy, w, h = int(fields[0]), *(float(v) for v in fields[1:5])
+            except (ValueError, IndexError):
+                issues.append(ValidationIssue("oracle_unsolved", f"{stem}: line {number} is not a box"))
                 continue
-            if abs(math.sqrt(sum(c * c for c in q)) - 1.0) > 1e-6:
-                issues.append(ValidationIssue("oracle_unsolved", f"{where}: the quaternion is not a unit quaternion"))
-            again = _quaternion_zyx(*(math.radians(a) for a in rpy))
-            sign = 1.0 if sum(a * b for a, b in zip(again, q, strict=True)) >= 0 else -1.0
-            if max(abs(sign * a - b) for a, b in zip(again, q, strict=True)) > _QUATERNION_TOLERANCE:
-                issues.append(ValidationIssue("oracle_unsolved", f"{where}: the quaternion does not follow from the roll, pitch and yaw"))
-            if t[2] <= 0:
-                issues.append(ValidationIssue("oracle_unsolved", f"{where}: the part is not in front of the camera"))
-                continue
-            u = camera["fx"] * t[0] / t[2] + camera["cx"]
-            v = camera["fy"] * t[1] / t[2] + camera["cy"]
-            if not (0 <= u <= width and 0 <= v <= height):
-                issues.append(ValidationIssue("oracle_unsolved", f"{where}: the origin of the part projects to ({u:.1f}, {v:.1f}), outside the {width}x{height} image"))
+            left, top, right, bottom = (cx - w / 2) * width, (cy - h / 2) * height, (cx + w / 2) * width, (cy + h / 2) * height
+            if not 0 <= class_id < len(classes):
+                issues.append(ValidationIssue("oracle_unsolved", f"{stem}: line {number} names a class that the manifest does not have"))
+            if right - left < 2 or bottom - top < 2:
+                issues.append(ValidationIssue("oracle_unsolved", f"{stem}: line {number} is a box of less than 2 x 2 pixels"))
+            if left < -0.5 or top < -0.5 or right > width + 0.5 or bottom > height + 0.5:
+                issues.append(ValidationIssue("oracle_unsolved", f"{stem}: line {number} leaves the image"))
     return issues
 
 
 def oracle_issues(out_dir: str | Path) -> list[ValidationIssue]:
-    """Solves again every scenario label of a dataset folder; an empty list means the oracle agrees with every episode. A folder without scenario files has nothing to solve."""
+    """Solves again every scenario label of a dataset folder; an empty list means the oracle agrees with every episode. The boxes of every dataset are solved too; a folder without a manifest has nothing to solve."""
     folder = Path(out_dir)
     issues: list[ValidationIssue] = []
     zones_path, poses_path = folder / "zones.json", folder / "poses.json"
-    if not zones_path.exists() and not poses_path.exists():
+    if not zones_path.exists() and not poses_path.exists() and not (folder / "manifest.json").exists():
         return issues
     manifest = _read(folder / "manifest.json", issues)
     if manifest is None:
@@ -178,6 +246,7 @@ def oracle_issues(out_dir: str | Path) -> list[ValidationIssue]:
     width, height = manifest.get("width"), manifest.get("height")
     if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (width, height)):
         return issues + [ValidationIssue("oracle_unreadable", "manifest.json has no usable width and height")]
+    issues.extend(_box_issues(folder, manifest, width, height))
     for path, solver in ((zones_path, _safety_issues), (poses_path, _pose_issues)):
         if path.exists():
             data = _read(path, issues)

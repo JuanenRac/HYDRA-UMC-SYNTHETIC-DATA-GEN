@@ -175,3 +175,89 @@ def test_the_oracle_agrees_with_every_pose_of_a_generated_servoing_dataset(tmp_p
     poses = json.loads((out / "poses.json").read_text(encoding="utf-8"))
     assert sum(len(items) for items in poses["images"].values()) >= 8, "the test would prove nothing without poses"
     assert oracle_issues(out) == []
+
+
+# -- keeping only the solved episodes while generating, and the boxes of every scenario ---------------------------------
+
+def _flag(names: set[str]):
+    from hydra_umc_synthetic_data_gen.oracle import episode_issues as real
+    from hydra_umc_synthetic_data_gen.validate import ValidationIssue
+
+    def fake(name, extra, plan, width, height):
+        return [ValidationIssue("oracle_unsolved", f"{name}: forced")] if name in names else real(name, extra, plan, width, height)
+
+    return fake
+
+
+def test_the_oracle_filter_keeps_everything_when_the_oracle_agrees(tmp_path: Path) -> None:
+    out = tmp_path / "ds"
+    assert main(["generate", "--out", str(out), "--count", "8", "--seed", "4", "--safety-config", str(_safety_file(tmp_path)), "--oracle-filter"]) == 0
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["count"] == 8 and manifest["scenario"]["oracle_filter"] == {"dropped": 0}
+    assert main(["verify", "--out", str(out), "--oracle"]) == 0
+
+
+def test_the_oracle_filter_leaves_out_the_unsolved_episodes_and_the_rest_still_verifies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import hydra_umc_synthetic_data_gen.main as generator
+
+    monkeypatch.setattr(generator, "episode_issues", _flag({"scene_0001.bmp", "scene_0003.bmp"}))
+    out, safety = tmp_path / "ds", _safety_file(tmp_path)
+    assert main(["generate", "--out", str(out), "--count", "6", "--seed", "4", "--safety-config", str(safety), "--oracle-filter"]) == 0
+    assert "2 episode(s) left out" in capsys.readouterr().out
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["count"] == 4 and manifest["scenario"]["oracle_filter"] == {"dropped": 2}
+    assert sorted(p.name for p in (out / "images").iterdir()) == ["scene_0000.bmp", "scene_0002.bmp", "scene_0004.bmp", "scene_0005.bmp"]
+    assert set(json.loads((out / "zones.json").read_text(encoding="utf-8"))["images"]) == {"scene_0000.bmp", "scene_0002.bmp", "scene_0004.bmp", "scene_0005.bmp"}
+    monkeypatch.undo()
+    assert main(["verify", "--out", str(out), "--oracle", "--regenerate", "--safety-config", str(safety)]) == 0
+
+
+def test_without_the_oracle_filter_nothing_is_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hydra_umc_synthetic_data_gen.main as generator
+
+    monkeypatch.setattr(generator, "episode_issues", _flag({"scene_0001.bmp"}))
+    out = tmp_path / "ds"
+    assert main(["generate", "--out", str(out), "--count", "3", "--seed", "4", "--safety-config", str(_safety_file(tmp_path))]) == 0
+    assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["count"] == 3
+
+
+def test_the_oracle_filter_with_every_episode_unsolved_is_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import hydra_umc_synthetic_data_gen.main as generator
+
+    monkeypatch.setattr(generator, "episode_issues", _flag({"scene_0000.bmp", "scene_0001.bmp"}))
+    assert main(["generate", "--out", str(tmp_path / "ds"), "--count", "2", "--seed", "4", "--safety-config", str(_safety_file(tmp_path)), "--oracle-filter"]) == 1
+    assert "solved none" in capsys.readouterr().err
+
+
+def test_the_oracle_filter_keeps_the_parts_of_an_ultralytics_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hydra_umc_synthetic_data_gen.main as generator
+
+    monkeypatch.setattr(generator, "episode_issues", _flag({"scene_0002.bmp"}))
+    out = tmp_path / "ds"
+    args = ["generate", "--out", str(out), "--count", "8", "--seed", "4", "--safety-config", str(_safety_file(tmp_path)), "--oracle-filter",
+            "--format", "yolo", "--layout", "ultralytics", "--split", "train=0.75,val=0.25"]
+    assert main(args) == 0
+    monkeypatch.undo()
+    assert main(["verify", "--out", str(out)]) == 0
+    assert not list(out.glob("images/*/scene_0002.bmp"))
+
+
+def test_the_oracle_reads_the_boxes_of_a_plain_dataset(tmp_path: Path) -> None:
+    out = tmp_path / "plain"
+    assert main(["generate", "--out", str(out), "--count", "3", "--seed", "1"]) == 0
+    label = out / "labels" / "scene_0000.txt"
+    first = label.read_text(encoding="utf-8").splitlines()[0].split()
+    label.write_text(" ".join([first[0], first[1], first[2], "0.001", "0.001"]) + "\n", encoding="utf-8")
+    found = [i.detail for i in oracle_issues(out)]
+    assert any("less than 2 x 2" in d for d in found) and any("the manifest says" in d for d in found)
+
+
+def test_the_oracle_flags_a_box_that_leaves_the_image_or_a_foreign_class(tmp_path: Path) -> None:
+    out = tmp_path / "plain"
+    assert main(["generate", "--out", str(out), "--count", "2", "--seed", "1", "--format", "yolo"]) == 0
+    label = out / "labels" / "scene_0001.txt"
+    lines = label.read_text(encoding="utf-8").splitlines()
+    lines[0] = "99 0.99 0.99 0.2 0.2"
+    label.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    found = [i.detail for i in oracle_issues(out)]
+    assert any("leaves the image" in d for d in found) and any("class that the manifest does not have" in d for d in found)
