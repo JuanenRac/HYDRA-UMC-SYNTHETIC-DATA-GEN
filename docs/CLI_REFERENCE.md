@@ -338,6 +338,8 @@ Every option below is off unless it is given.
 
 A servoing or safety file whose `enabled` is not `true` is read, checked and ignored. `verify --out DIR` checks that `poses.json` and `zones.json` describe exactly the images of the manifest. An option that cannot be used exits with `2` before any file is written.
 
+`verify --out DIR --oracle` solves every episode of `zones.json` and `poses.json` again with an independent solver and fails (`oracle_unsolved`) on a label it cannot reproduce: the overlap of each person with each zone and the action from the box, the zone and `min_overlap` (the size of the image is read from the manifest), and for each pose that the quaternion follows from the roll, pitch and yaw, is a unit quaternion, and that the part is in front of the camera and projects inside the image. It changes no file, and a dataset without scenario files has nothing to solve. `generate --seed-parity even|odd` (default `any`) refuses a `--seed` of the other parity and moves a drawn seed to the parity, so that a training run and an evaluation run never use the same seed.
+
 `verify --out DIR --regenerate` makes every image again from the seed of the manifest and compares the checksums. For a dataset made with scenario files, give the same files with `--classes-from`, `--catalog`, `--servoing-config` and `--safety-config`: the manifest records the checksum of each (never a path), and a missing, extra or different file is named. The mesh files of a catalogue are not checksummed: a changed mesh shows up as images that differ.
 
 ## Exit codes

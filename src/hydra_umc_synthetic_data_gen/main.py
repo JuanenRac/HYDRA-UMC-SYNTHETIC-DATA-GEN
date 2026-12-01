@@ -53,6 +53,7 @@ from .scenarios import (
 )
 from .scene import DEFAULT_LABELS, DEFECT_LABEL, FIXED_CLASSES, Scene, generate_scene
 from .shapes import CatalogError, Catalog, Silhouette, load_catalog, top_silhouettes
+from .oracle import PARITIES, oracle_issues, seed_matches, seed_with_parity
 from .split import LAYOUTS, SPLIT_FILES, assign_splits, parse_split, split_names, write_splits
 from .tfrecord import export_tfrecord
 from .validate import ValidationIssue, validate_dataset
@@ -275,6 +276,8 @@ def _run_generate(args: argparse.Namespace) -> int:
                 f"{args.count} scene(s) of {args.width}x{args.height} would take about {total_bytes / 1024**3:.1f} GiB "
                 f"of images, over the {MAX_DATASET_BYTES // 1024**3} GiB limit - lower --count, --width or --height"
             )
+    if args.seed is not None and not seed_matches(args.seed, args.seed_parity):
+        errors.append(f"--seed {args.seed} is not {args.seed_parity}: --seed-parity keeps the seeds of two runs apart")
     if errors:
         for message in errors:
             print(f"error: {message}", file=sys.stderr)
@@ -293,7 +296,7 @@ def _run_generate(args: argparse.Namespace) -> int:
         return 2
 
     # Without --seed one is drawn and recorded, so the dataset can always be reproduced.
-    base_seed = args.seed if args.seed is not None else secrets.randbits(31)
+    base_seed = args.seed if args.seed is not None else seed_with_parity(secrets.randbits(31), args.seed_parity)
 
     # the parts depend only on the seed and the number of scenes, so they are known before anything is rendered and each image can go to its folder
     parts = assign_splits(args.count, base_seed, fractions) if fractions is not None else None
@@ -570,6 +573,8 @@ def _run_calibration(args: argparse.Namespace) -> int:
 
 def _run_verify(args: argparse.Namespace) -> int:
     issues = verify_output(args.out)
+    if args.oracle:
+        issues = list(issues) + oracle_issues(args.out)
     if args.regenerate:
         problems, notes = _regenerate_check(args.out, args)
         for note in notes:
@@ -656,6 +661,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON file (off unless it says enabled: true) with rectangular zones: stylised people are placed in and out of them; zones.json says where and what a safety system should do.",
     )
 
+    generate_parser.add_argument(
+        "--seed-parity", choices=PARITIES, default="any",
+        help="Only seeds of this parity (even or odd) are used: a --seed of the other parity is refused and a drawn seed is moved to the parity, so a training run and an evaluation run never share a seed.",
+    )
+
     calibration_parser = subparsers.add_parser(
         "calibration", help="A set of PNG images, without labels, for the quantization of a model (a few hundred at the size of its input)."
     )
@@ -676,6 +686,10 @@ def build_parser() -> argparse.ArgumentParser:
     verify_parser.add_argument(
         "--regenerate", action="store_true",
         help="Also make every image again from the seed of the manifest and compare the checksums. A dataset made with scenario files needs the same files again.",
+    )
+    verify_parser.add_argument(
+        "--oracle", action="store_true",
+        help="Also solve every episode of zones.json and poses.json again with an independent solver and fail on a label it cannot reproduce.",
     )
     for option in SCENARIO_FILE_OPTIONS:
         verify_parser.add_argument("--" + option.replace("_", "-"), default=None, metavar="FILE", help="With --regenerate: the same file the dataset was generated with.")
