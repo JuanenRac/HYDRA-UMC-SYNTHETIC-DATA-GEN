@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## [Unreleased]
+## [0.1.7] - An independent solver for the labels of a scenario dataset, and the
 
 - **An independent solver for the labels of a scenario dataset, and the parity of the seeds:** `verify --oracle` solves every episode of `zones.json` and `poses.json` again with its own arithmetic (the overlap and action of each image from the boxes and zones, the quaternion of each pose from its roll, pitch and yaw, the part in front of the camera and inside the image) and fails on a label it cannot reproduce; a dataset the generator wrote agrees with it on every episode. `generate --seed-parity even|odd` keeps the seeds of a training run and an evaluation run apart (a `--seed` of the other parity is refused, a drawn one is moved to the parity). `generate --oracle-filter` (off by default) solves every servoing and safety episode again while generating and leaves out, image included, the ones the solver cannot reproduce (the names of the rest keep their numbers, so they can still be made again; the manifest records how many were left out). The oracle also reads the YOLO boxes of every scenario (class known, at least 2 x 2 pixels, inside the image, as many as the manifest says). `tests/test_oracle.py` has 25 tests.
 
