@@ -33,7 +33,7 @@ GPL-3.0-or-later - see LICENSE
 
 | | |
 |---|---|
-| Version | `0.1.6` |
+| Version | `0.1.7` |
 | Maturité | Établi |
 | Tests | 315 (`python -m pytest -q tests`) |
 | Technologie | Python / procedural scene generation / YOLO/COCO annotation export |
