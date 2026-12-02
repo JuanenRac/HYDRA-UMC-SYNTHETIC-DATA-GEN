@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import cast
 
 from .validate import ValidationIssue
 
@@ -98,7 +99,7 @@ def _safety_issues(zones: dict, width: int, height: int) -> list[ValidationIssue
     if not isinstance(images, dict):
         return [ValidationIssue("oracle_unreadable", "zones.json has no images")]
     for name in sorted(images):
-        issues.extend(_safety_image_issues(name, images[name], rects, float(min_overlap), float(band) if _is_number(band) else None, width, height))
+        issues.extend(_safety_image_issues(name, images[name], rects, float(cast(float, min_overlap)), float(cast(float, band)) if _is_number(band) else None, width, height))
     return issues
 
 
@@ -116,7 +117,7 @@ def _safety_image_issues(name: str, record: object, rects: dict, min_overlap: fl
             continue
         stored = person.get("overlap", {})
         for zone_name, (kind, rect) in rects.items():
-            again = _area_overlap(box, rect, width, height)
+            again = _area_overlap(list(box), rect, width, height)
             pairs.append((kind, again))
             if not isinstance(stored, dict) or not _is_number(stored.get(zone_name)) or abs(stored[zone_name] - again) > _OVERLAP_TOLERANCE:
                 issues.append(ValidationIssue("oracle_unsolved", f"{name}: person {index} against zone {zone_name!r}: recorded {stored.get(zone_name) if isinstance(stored, dict) else None}, solved {again:.4f}"))
@@ -158,7 +159,7 @@ def _pose_image_issues(name: str, items: object, camera: dict, width: int, heigh
     for index, item in enumerate(items if isinstance(items, list) else []):
         where = f"{name}: object {index}"
         t, q, rpy = (item.get(k) if isinstance(item, dict) else None for k in ("translation_m", "rotation_quaternion_wxyz", "rotation_rpy_deg"))
-        if not all(isinstance(v, (list, tuple)) and all(_is_number(x) for x in v) for v in (t, q, rpy)) or len(t) != 3 or len(q) != 4 or len(rpy) != 3:
+        if t is None or q is None or rpy is None or not all(isinstance(v, (list, tuple)) and all(_is_number(x) for x in v) for v in (t, q, rpy)) or len(t) != 3 or len(q) != 4 or len(rpy) != 3:
             issues.append(ValidationIssue("oracle_unsolved", f"{where}: the pose is not three numbers, four numbers and three numbers"))
             continue
         if abs(math.sqrt(sum(c * c for c in q)) - 1.0) > 1e-6:
@@ -208,7 +209,7 @@ def _box_issues(folder: Path, manifest: dict, width: int, height: int) -> list[V
         if not isinstance(scene, dict) or not isinstance(scene.get("image"), str):
             continue
         stem = Path(scene["image"]).stem
-        part = scene.get("split") if manifest.get("layout") == "ultralytics" and isinstance(scene.get("split"), str) else ""
+        part = str(scene["split"]) if manifest.get("layout") == "ultralytics" and isinstance(scene.get("split"), str) else ""
         path = folder / "labels" / part / f"{stem}.txt"
         try:
             lines = [line.split() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -246,6 +247,7 @@ def oracle_issues(out_dir: str | Path) -> list[ValidationIssue]:
     width, height = manifest.get("width"), manifest.get("height")
     if not all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in (width, height)):
         return issues + [ValidationIssue("oracle_unreadable", "manifest.json has no usable width and height")]
+    width, height = cast(int, width), cast(int, height)
     issues.extend(_box_issues(folder, manifest, width, height))
     for path, solver in ((zones_path, _safety_issues), (poses_path, _pose_issues)):
         if path.exists():
