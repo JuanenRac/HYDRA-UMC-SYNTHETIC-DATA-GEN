@@ -35,6 +35,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from hydra_umc_synthetic_data_gen.finite import is_finite
 
 Vec3 = tuple[float, float, float]
 Point = tuple[float, float]
@@ -177,7 +178,7 @@ def parse_stl_mesh(data: bytes, label: str = "stl", max_triangles: int = MAX_TRI
                 corner: list[Vec3] = []
                 for v in range(3):
                     x, y, z = struct.unpack_from("<3f", data, base + 12 * v)
-                    if not all(math.isfinite(c) for c in (x, y, z)):
+                    if not all(is_finite(c) for c in (x, y, z)):
                         raise CatalogError(f"{label}: a vertex is not a finite number")
                     vertices.add((x, y, z))
                     corner.append((x, y, z))
@@ -198,7 +199,7 @@ def parse_stl_mesh(data: bytes, label: str = "stl", max_triangles: int = MAX_TRI
                 vertex = (float(parts[1]), float(parts[2]), float(parts[3]))
             except ValueError as error:
                 raise CatalogError(f"{label}: a vertex is not a number") from error
-            if not all(math.isfinite(c) for c in vertex):
+            if not all(is_finite(c) for c in vertex):
                 raise CatalogError(f"{label}: a vertex is not a finite number")
             vertices.add(vertex)
             pending.append(vertex)
@@ -237,7 +238,7 @@ def _floats(text: str | None, count: int, default: float, label: str) -> list[fl
         values = [float(t) for t in text.split()]
     except ValueError as error:
         raise CatalogError(f"{label}: a number is expected") from error
-    if len(values) != count or not all(math.isfinite(v) for v in values):
+    if len(values) != count or not all(is_finite(v) for v in values):
         raise CatalogError(f"{label}: {count} finite number(s) expected")
     return values
 

@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from hydra_umc_synthetic_data_gen.finite import is_finite
 
 SPLIT_NAMES = ("train", "val", "test")
 SPLIT_FILES = ("splits.json", "data.yaml", "train.txt", "val.txt", "test.txt")
@@ -35,7 +36,7 @@ def parse_split(spec: str) -> dict[str, float]:
             value = float(raw)
         except ValueError:
             raise ValueError(f"--split: {raw!r} is not a number") from None
-        if not math.isfinite(value) or value < 0:
+        if not is_finite(value) or value < 0:
             raise ValueError(f"--split: {name} must be a finite number >= 0")
         fractions[name] = value
     if "train" not in fractions or fractions["train"] <= 0:

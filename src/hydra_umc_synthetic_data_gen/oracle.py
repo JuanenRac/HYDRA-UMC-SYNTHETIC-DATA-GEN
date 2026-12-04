@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import cast
 
 from .validate import ValidationIssue
+from hydra_umc_synthetic_data_gen.finite import is_finite
 
 PARITIES = ("any", "even", "odd")
 _QUATERNION_TOLERANCE = 1e-4  # the angles are recorded with four decimals of a degree
@@ -55,7 +56,7 @@ def _read(path: Path, issues: list[ValidationIssue]) -> dict | None:
 
 
 def _is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and is_finite(value)
 
 
 # -- safety -----------------------------------------------------------------------------------------------------------
