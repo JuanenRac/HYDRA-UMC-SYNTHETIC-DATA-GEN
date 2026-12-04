@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- **A number too large for a float is refused instead of failing with an overflow:** every check of a finite number now goes through one helper, and a test keeps `math.isfinite` from being called anywhere else in the package.
+
 - **The coverage floor of the tests follows the measured value:** it goes from 91 to 93 percent, so a drop in the coverage of the tests is caught by the CI.
 
 - **The reading of the part catalogue is covered by tests of what it refuses:** the polygons and their holes, binary and ASCII STL files (no triangle, too many, a vertex that is not finite, a file whose size does not match), a part file outside the folder of the catalogue, and every setting of the catalogue.

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import math
 import os
 import random
 import json
@@ -58,6 +57,7 @@ from .split import LAYOUTS, SPLIT_FILES, assign_splits, parse_split, split_names
 from .tfrecord import export_tfrecord
 from .validate import ValidationIssue, validate_dataset
 from .verify import verify_output
+from hydra_umc_synthetic_data_gen.finite import is_finite
 
 PROJECT_NAME = "HYDRA-UMC-SYNTHETIC-DATA-GEN"
 DIST_NAME = "hydra-umc-synthetic-data-gen"
@@ -241,7 +241,7 @@ def _run_generate(args: argparse.Namespace) -> int:
         errors.append(f"--jobs must be in 1..{MAX_JOBS}")
     if not 1 <= args.components <= MAX_COMPONENTS:
         errors.append(f"--components must be in 1..{MAX_COMPONENTS}")
-    if not math.isfinite(args.defect_rate) or not 0.0 <= args.defect_rate <= 1.0:
+    if not is_finite(args.defect_rate) or not 0.0 <= args.defect_rate <= 1.0:
         errors.append("--defect-rate must be a finite value in 0.0..1.0")
     realism = None
     if args.realism_config is not None:
@@ -556,7 +556,7 @@ def _run_calibration(args: argparse.Namespace) -> int:
         errors.append(f"--jobs must be in 1..{MAX_JOBS}")
     if not 1 <= args.components <= MAX_COMPONENTS:
         errors.append(f"--components must be in 1..{MAX_COMPONENTS}")
-    if not math.isfinite(args.defect_rate) or not 0.0 <= args.defect_rate <= 1.0:
+    if not is_finite(args.defect_rate) or not 0.0 <= args.defect_rate <= 1.0:
         errors.append("--defect-rate must be a finite value in 0.0..1.0")
     realism = None
     if args.realism_config is not None:

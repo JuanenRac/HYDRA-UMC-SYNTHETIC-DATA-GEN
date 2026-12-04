@@ -28,6 +28,7 @@ from pathlib import Path
 
 from .scene import Component, Scene, visible_components
 from .shapes import Part, Vec3, convex_hull, fit_polygon, polygon_spans, rotate, spans_box
+from hydra_umc_synthetic_data_gen.finite import is_finite
 
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -120,7 +121,7 @@ def _read_section(path: str | Path, allowed: set[str], what: str) -> dict:
 
 def _number(data: dict, key: str, default: float, low: float, high: float, what: str) -> float:
     value = data.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not is_finite(value) or not low <= value <= high:
         raise ScenarioError(f"{what}.{key} must be a number in {low}..{high}")
     return float(value)
 

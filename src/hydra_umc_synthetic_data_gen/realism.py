@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from .scene import Component, Scene
+from hydra_umc_synthetic_data_gen.finite import is_finite
 
 _TOP = {"enabled", "texture", "illumination", "rotation", "perspective", "blur", "noise", "min_visibility", "max_pixels"}
 _SECTIONS = {"texture": {"amplitude", "cell"}, "illumination": {"strength"}, "rotation": {"max_degrees"}, "perspective": {"max_shift_fraction"}, "blur": {"max_radius"}, "noise": {"sigma"}}
@@ -67,7 +68,7 @@ class RealismConfig:
 
 def _number(section: dict, key: str, default: float, low: float, high: float, what: str) -> float:
     value = section.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not is_finite(value) or not low <= value <= high:
         raise RealismError(f"{what} must be a number from {low:g} to {high:g}")
     return float(value)
 
