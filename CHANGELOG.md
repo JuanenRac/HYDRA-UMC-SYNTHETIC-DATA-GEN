@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Tests
+
+- The independent solver of the labels is tested at its exact limits: the inclusive overlap threshold, boxes that only touch a zone, a box of exactly 2 pixels and the half pixel that may overhang the image, a pose projected exactly onto the edge of the image, booleans and non-finite numbers in boxes, overlaps, poses and camera, JSON that is not an object, labels without a final newline, and a missing or broken manifest.
+
 ### Changed
 
 - The name and e-mail of the author are now in the file headers.
