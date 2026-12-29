@@ -1,0 +1,27 @@
+{
+  "screens": [
+    {
+      "file": "generate.png",
+      "alt": {
+        "en": "Data set generation",
+        "es": "Generación de un conjunto de datos",
+        "fr": "Génération d'un jeu de données",
+        "it": "Generazione di un set di dati",
+        "de": "Datensatzerzeugung",
+        "zh": "数据集生成",
+        "ja": "データセット生成",
+        "pt": "Geração de um conjunto de dados"
+      },
+      "caption": {
+        "en": "`generate` writes a small labelled data set from a seed and validates it.",
+        "es": "`generate` escribe un pequeño conjunto de datos etiquetado a partir de una semilla y lo valida.",
+        "fr": "`generate` écrit un petit jeu de données étiqueté à partir d'une graine et le valide.",
+        "it": "`generate` scrive un piccolo set di dati etichettato da un seme e lo valida.",
+        "de": "`generate` erzeugt aus einem Startwert einen kleinen beschrifteten Datensatz und prüft ihn.",
+        "zh": "`generate` 根据种子生成一个带标签的小数据集并进行校验。",
+        "ja": "`generate` はシードから小さなラベル付きデータセットを書き出して検証します。",
+        "pt": "`generate` escreve um pequeno conjunto de dados etiquetado a partir de uma semente e valida-o."
+      }
+    }
+  ]
+}
