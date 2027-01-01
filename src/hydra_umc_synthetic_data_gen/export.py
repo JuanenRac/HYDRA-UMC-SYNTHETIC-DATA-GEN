@@ -128,4 +128,4 @@ def export_coco_by_split(dataset: Dataset, out_dir: Path, split_of: dict[str, st
     """The COCO annotations of the Ultralytics layout: one file per part, `annotations/instances_<part>.json`, with the same categories in each."""
     for part in sorted(set(split_of.values())):
         scenes = tuple((name, scene) for name, scene in dataset.scenes if split_of[name] == part)
-        export_coco(Dataset(scenes=scenes), out_dir / "annotations" / f"instances_{part}.json")
+        export_coco(Dataset(scenes=scenes, classes=tuple(class_names(dataset))), out_dir / "annotations" / f"instances_{part}.json")

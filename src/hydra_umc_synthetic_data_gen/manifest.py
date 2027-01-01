@@ -23,6 +23,7 @@ from typing import Any
 
 from .export import Dataset, class_names
 from .scene import Scene
+from .split import SPLIT_FILES
 from .validate import ValidationIssue
 
 
@@ -67,6 +68,8 @@ class DatasetManifest:
     seed_source: str = ""
     # sha256 of the scenario files given, by option name, so `verify --regenerate` can tell it is given the same files
     scenario_files: dict | None = None
+    # sha256 of every other delivered file (labels, annotations, poses, zones, lists, TFRecord), by path inside the folder
+    files: dict[str, str] | None = None
 
     @property
     def is_clean(self) -> bool:
@@ -80,6 +83,27 @@ def classes_hash(classes: tuple[str, ...] | list[str]) -> str:
 
 def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def file_sha256(path: Path) -> str:
+    """sha256 of a delivered file. A TFRecord is read in pieces, as it can be gigabytes. The text files are hashed with
+    LF line ends, so a folder copied through a tool that converts them still matches."""
+    if path.suffix != ".tfrecord":
+        return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def delivered_files(out_dir: Path) -> list[str]:
+    """The files of a dataset folder other than the images and the manifest, as paths inside it."""
+    names = ["classes.txt", "annotations.json", "poses.json", "zones.json", "data.yaml", *SPLIT_FILES]
+    found = {name for name in names if (out_dir / name).is_file()}
+    for pattern in ("labels/**/*.txt", "annotations/*.json", "tfrecord/*.tfrecord"):
+        found.update(path.relative_to(out_dir).as_posix() for path in out_dir.glob(pattern) if path.is_file())
+    return sorted(found)
 
 
 def _label_counts(scene: Scene) -> dict[str, int]:
@@ -180,6 +204,8 @@ def write_manifest(manifest: DatasetManifest, path: Path) -> None:
         payload["scenario"] = manifest.scenario
     if manifest.scenario_files:
         payload["scenario_files"] = manifest.scenario_files
+    if manifest.files:
+        payload["files"] = manifest.files
     for key in ("generator_version", "image_format", "seed_source"):
         if getattr(manifest, key):
             payload[key] = getattr(manifest, key)
