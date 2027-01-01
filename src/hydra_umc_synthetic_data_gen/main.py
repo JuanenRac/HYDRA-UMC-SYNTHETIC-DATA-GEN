@@ -28,13 +28,13 @@ import secrets
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import cast
 
 from .export import Dataset, export_coco, export_coco_by_split, export_yolo
-from .manifest import build_manifest, write_manifest
+from .manifest import build_manifest, delivered_files, file_sha256, write_manifest
 from .realism import RealismError, apply_realism, load_realism_config, parse_realism_config
 from .render import paint_scene, render_bmp, render_png
 from .scenarios import (
@@ -117,6 +117,10 @@ def _make_scene(task: tuple) -> tuple[str, Scene, dict]:
         scene = generate_scene(rng, width=width, height=height, num_components=components, defect_probability=defect_rate)
     if plan is not None and plan.safety is not None:
         scene, extra["safety"] = add_people(random.Random(_scene_seed(base_seed, index) ^ 0x5AFE), scene, plan.safety)
+        if "poses" in extra:
+            # a part a person covers is not labelled, so it has no pose either
+            seen = {(c.label, c.x, c.y, c.width, c.height) for c in scene.components}
+            extra["poses"] = [pose for pose in extra["poses"] if (pose["label"], *pose["box"]) in seen]
     image_name = f"scene_{index:04d}.{image_format}"
     render = render_png if image_format == "png" else render_bmp
     if realism is not None and realism.enabled:
@@ -252,6 +256,11 @@ def _run_generate(args: argparse.Namespace) -> int:
         else:
             if realism.enabled and args.width * args.height > realism.max_pixels:
                 errors.append(f"--realism-config: a {args.width}x{args.height} image is above max_pixels ({realism.max_pixels})")
+            if realism.enabled and plan is not None and plan.servoing is not None and (realism.rotation_degrees or realism.perspective_fraction):
+                errors.append(
+                    "--realism-config: rotation and perspective move the image but not the poses of --servoing-config; "
+                    "set both to 0 (the other effects can stay)"
+                )
     if classes is not None and DEFECT_LABEL not in classes and args.defect_rate > 0:
         print(f"note: the model has no class {DEFECT_LABEL!r}, so no defect is drawn (--defect-rate is taken as 0)")
         args.defect_rate = 0.0
@@ -270,7 +279,7 @@ def _run_generate(args: argparse.Namespace) -> int:
                 errors.append("--layout ultralytics needs a val part greater than 0 in --split")
     if not errors:
         bytes_per_image = 54 + ((3 * args.width + 3) & ~3) * args.height  # BMP header + 4-byte-aligned rows (the bound for a PNG too)
-        total_bytes = bytes_per_image * args.count
+        total_bytes = bytes_per_image * args.count * (2 if args.tfrecord else 1)  # a TFRecord holds the images again
         if total_bytes > MAX_DATASET_BYTES:
             errors.append(
                 f"{args.count} scene(s) of {args.width}x{args.height} would take about {total_bytes / 1024**3:.1f} GiB "
@@ -334,10 +343,10 @@ def _run_generate(args: argparse.Namespace) -> int:
             parts = {name: sorted(position[i] for i in indexes if i in position) for name, indexes in parts.items()}
         scenes = [scenes[i] for i in kept_indexes]
     extras = {name: extra for name, _, extra in scenes}
-    dataset = Dataset(scenes=tuple((name, scene) for name, scene, _ in scenes), classes=classes)
     expected_labels = classes if classes is not None else tuple(dict.fromkeys(
         FIXED_CLASSES + (plan.labels if plan is not None else ()) + ((PERSON_LABEL,) if plan is not None and plan.safety is not None else ())
     ))
+    dataset = Dataset(scenes=tuple((name, scene) for name, scene, _ in scenes), classes=expected_labels)
 
     image_parts = split_names([name for name, _ in dataset.scenes], parts) if ultralytics and parts is not None else None
     if args.format in ("yolo", "both"):
@@ -373,11 +382,12 @@ def _run_generate(args: argparse.Namespace) -> int:
         seed_source="given" if args.seed is not None else "drawn",
         scenario_files=_scenario_file_hashes(args) if plan is not None else None,
     )
-    write_manifest(manifest, out_dir / "manifest.json")
     _write_extras(out_dir, extras, plan, args.width, args.height)
     if parts is not None:
         write_splits(out_dir, [name for name, _ in dataset.scenes], parts, list(manifest.classes), args.layout)
         print("Split: " + ", ".join(f"{name}={len(idx)}" for name, idx in parts.items()))
+    manifest = replace(manifest, files={name: file_sha256(out_dir / name) for name in delivered_files(out_dir)})
+    write_manifest(manifest, out_dir / "manifest.json")
 
     total_components = sum(len(scene.components) for _, scene in dataset.scenes)
     print(f"Generated {len(dataset.scenes)} scene(s) -> {images_dir}")

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .export import Dataset, class_names
+from .scene import Scene
 
 _POLY = 0x82F63B78  # CRC-32C (Castagnoli), reflected
 _MASK_DELTA = 0xA282EAD8
@@ -214,16 +215,18 @@ def export_tfrecord(dataset: Dataset, images_dir: Path, out_dir: Path, split_of:
     written under `images_dir` (`images_dir/<part>/` in the Ultralytics layout, which `split_of` signals). Scenes are written in dataset
     order, so the same dataset gives the same bytes."""
     class_id = {name: index + 1 for index, name in enumerate(class_names(dataset))}
-    groups: dict[str, list[bytes]] = {}
+    groups: dict[str, list[tuple[str, Scene]]] = {}
     for image_name, scene in dataset.scenes:
-        part = split_of[image_name] if split_of else "all"
-        source = images_dir / part / image_name if split_of else images_dir / image_name
-        groups.setdefault(part, []).append(scene_example(image_name, source.read_bytes(), scene, class_id))
+        groups.setdefault(split_of[image_name] if split_of else "all", []).append((image_name, scene))
     target = out_dir / "tfrecord"
     target.mkdir(parents=True, exist_ok=True)
     results = []
     for part in sorted(groups):
         path = target / f"{part}.tfrecord"
-        path.write_bytes(b"".join(frame_record(example) for example in groups[part]))
+        # one record at a time: only one image is in memory
+        with open(path, "wb") as handle:
+            for image_name, scene in groups[part]:
+                source = images_dir / part / image_name if split_of else images_dir / image_name
+                handle.write(frame_record(scene_example(image_name, source.read_bytes(), scene, class_id)))
         results.append(TfrecordResult(path=path, records=len(groups[part])))
     return results

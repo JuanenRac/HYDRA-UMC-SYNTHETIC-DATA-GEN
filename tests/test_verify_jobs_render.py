@@ -156,7 +156,8 @@ def test_a_line_count_that_is_not_the_component_count_is_reported(dataset: Path)
 
 def test_coco_duplicates_dangling_references_and_boxes_outside_the_image_are_reported(dataset: Path) -> None:
     path = dataset / "annotations.json"
-    original = json.loads(path.read_text(encoding="utf-8"))
+    written = path.read_text(encoding="utf-8")
+    original = json.loads(written)
 
     def changed(edit) -> set[str]:
         data = json.loads(json.dumps(original))
@@ -171,7 +172,7 @@ def test_coco_duplicates_dangling_references_and_boxes_outside_the_image_are_rep
     assert "coco_out_of_range" in changed(lambda d: d["annotations"][0].update(bbox=[90, 60, 50, 50]))
     assert "bad_coco" in changed(lambda d: d["annotations"][0].update(area=1))
     assert "count_mismatch" in changed(lambda d: d["annotations"].pop())
-    path.write_text(json.dumps(original), encoding="utf-8")
+    path.write_text(written, encoding="utf-8")  # the very file: the manifest holds its checksum
     assert verify_output(dataset) == []
 
 

@@ -164,21 +164,17 @@ def visible_components(
     solid components painted later have covered them. A box on an object that
     cannot be seen is a wrong label, so it is dropped. A scratch is only
     covered by a later *solid* component (a later scratch blends over it)."""
-    solid_cover: list[set[tuple[int, int]]] = [set()] * len(components)
-    running: set[tuple[int, int]] = set()
-    for index in range(len(components) - 1, -1, -1):
-        solid_cover[index] = set(running)
-        if components[index].scratch is None:
-            running |= _painted_cells(components[index], width, height)
+    # One pass from the last painted to the first, with a single set of covered pixels: memory does not grow with
+    # the number of components.
+    covered: set[tuple[int, int]] = set()
     kept: list[Component] = []
-    for index, component in enumerate(components):
+    for component in reversed(components):
         cells = _painted_cells(component, width, height)
-        if not cells:
-            continue
-        visible = len(cells - solid_cover[index]) / len(cells)
-        if visible >= min_visibility:
+        if cells and len(cells - covered) / len(cells) >= min_visibility:
             kept.append(component)
-    return tuple(kept)
+        if component.scratch is None:
+            covered |= cells
+    return tuple(reversed(kept))
 
 
 @dataclass(frozen=True)

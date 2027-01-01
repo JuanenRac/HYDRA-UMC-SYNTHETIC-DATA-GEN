@@ -53,7 +53,10 @@ def test_a_changed_action_is_an_unsolved_episode(safety_dataset: Path, capsys: p
     assert [i.kind for i in found] == ["oracle_unsolved"] and name in found[0].detail and "'clear'" in found[0].detail
     assert main(["verify", "--out", str(safety_dataset), "--oracle"]) == 1
     assert "oracle_unsolved" in capsys.readouterr().out
-    assert main(["verify", "--out", str(safety_dataset)]) == 0, "without --oracle the check is the one it was"
+    capsys.readouterr()
+    assert main(["verify", "--out", str(safety_dataset)]) == 1
+    out = capsys.readouterr().out
+    assert "checksum_mismatch" in out and "oracle_unsolved" not in out, "without --oracle only the checksum of zones.json tells"
 
 
 def test_a_moved_box_or_a_wrong_overlap_is_an_unsolved_episode(safety_dataset: Path) -> None:

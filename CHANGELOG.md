@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Rotation and perspective effects are refused together with `--servoing-config`, which kept the poses of the image before the effect; a part covered by a person no longer has a pose, and `verify` checks each pose against a labelled box.
+- The class numbers are the same for every dataset of one catalogue, whichever parts a run draws, and every part of the Ultralytics COCO layout has the categories of the model.
+- Finding what is visible no longer needs memory for every pair of components, and a TFRecord is written one image at a time; the size limit counts the second copy of the images.
+- `verify` checks every delivered file against its checksum in the manifest and reads the TFRecord files.
+
 ## [0.2.0] - Tests of the label solver at its limits
 
 ### Added

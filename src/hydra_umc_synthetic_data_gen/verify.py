@@ -16,8 +16,9 @@ import hashlib
 import json
 from pathlib import Path
 
-from .manifest import classes_hash
-from .split import LAYOUTS, SPLIT_NAMES, check_splits
+from .manifest import classes_hash, delivered_files, file_sha256
+from .split import LAYOUTS, SPLIT_FILES, SPLIT_NAMES, check_splits
+from .tfrecord import read_tfrecord
 from .validate import ValidationIssue
 
 _SLACK = 1e-6  # YOLO coordinates are written with six decimals
@@ -131,6 +132,69 @@ def _check_coco(path: Path, classes: list[str], issues: list[ValidationIssue]) -
     return counts
 
 
+def _check_files(out_dir: Path, recorded: object, issues: list[ValidationIssue]) -> None:
+    """Every delivered file against the checksum of the manifest, and every TFRecord against its own check sums."""
+    present = delivered_files(out_dir)
+    for name in present:
+        if name.endswith(".tfrecord"):
+            try:
+                read_tfrecord(out_dir / name)
+            except (OSError, ValueError) as error:
+                issues.append(_issue("bad_tfrecord", f"{name}: {error}"))
+    if not isinstance(recorded, dict):
+        return  # a manifest written before the checksums of these files were recorded
+    # data.yaml and the lists of the split have their own check, which reports them
+    for name in sorted(set(recorded) - set(present) - {"data.yaml", *SPLIT_FILES}):
+        issues.append(_issue("missing_file", f"{name}: listed in the manifest and not in the folder"))
+    for name in present:
+        if name not in recorded:
+            issues.append(_issue("unexpected_file", f"{name} is not in the manifest"))
+        elif file_sha256(out_dir / name) != recorded[name]:
+            issues.append(_issue("checksum_mismatch", f"{name}: not the file the manifest checksummed"))
+
+
+def _image_boxes(
+    out_dir: Path, fmt: str, classes: list[str], scenes: list, ultralytics: bool
+) -> dict[str, set[tuple[str, int, int, int, int]]] | None:
+    """(label, x, y, width, height) of every labelled object of each image, from the COCO file or else the YOLO labels."""
+    found: dict[str, set[tuple[str, int, int, int, int]]] = {}
+    try:
+        if fmt in ("coco", "both"):
+            parts = sorted({str(s.get("split")) for s in scenes}) if ultralytics else []
+            paths = [out_dir / "annotations" / f"instances_{part}.json" for part in parts] or [out_dir / "annotations.json"]
+            for path in paths:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                names = {c["id"]: c["name"] for c in data["categories"]}
+                images = {i["id"]: i["file_name"] for i in data["images"]}
+                for item in data["annotations"]:
+                    box = tuple(int(v) for v in item["bbox"])
+                    found.setdefault(images[item["image_id"]], set()).add((names[item["category_id"]], *box))
+            return found
+        document = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+        width, height = int(document["width"]), int(document["height"])
+        for scene in scenes:
+            name = str(scene.get("image"))
+            folder = out_dir / "labels" / str(scene.get("split")) if ultralytics else out_dir / "labels"
+            for line in (folder / f"{Path(name).stem}.txt").read_text(encoding="utf-8").split("\n"):
+                if line.strip():
+                    index, cx, cy, w, h = line.split()
+                    size = (round(float(w) * width), round(float(h) * height))
+                    corner = (round(float(cx) * width - size[0] / 2), round(float(cy) * height - size[1] / 2))
+                    found.setdefault(name, set()).add((classes[int(index)], *corner, *size))
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        return None  # the label files have their own checks, which report what is wrong with them
+    return found
+
+
+def _check_pose_boxes(images: dict, boxes: dict[str, set[tuple[str, int, int, int, int]]], issues: list[ValidationIssue]) -> None:
+    for name, poses in sorted(images.items()):
+        for pose in poses if isinstance(poses, list) else []:
+            box = pose.get("box") if isinstance(pose, dict) else None
+            if not isinstance(box, list) or len(box) != 4 or (pose.get("label"), *box) not in boxes.get(name, set()):
+                issues.append(_issue("extra_mismatch", f"poses.json: a pose of {name} does not match any labelled box of the image"))
+                break
+
+
 def verify_output(out_dir: Path) -> list[ValidationIssue]:
     """Every problem found in the dataset folder `out_dir`; an empty list means it is what its manifest says."""
     issues: list[ValidationIssue] = []
@@ -241,6 +305,11 @@ def verify_output(out_dir: Path) -> list[ValidationIssue]:
                 images = extra_doc.get("images")
                 if not isinstance(images, dict) or set(images) != {str(name) for name in listed}:
                     issues.append(_issue("extra_mismatch", f"{file_name} does not describe exactly the images of the manifest"))
+                elif key == "servoing":
+                    boxes = _image_boxes(out_dir, fmt, classes, [s for s in scenes if isinstance(s, dict)], ultralytics)
+                    if boxes is not None:
+                        _check_pose_boxes(images, boxes, issues)
+    _check_files(out_dir, manifest.get("files"), issues)
     for problem in check_splits(out_dir, {str(name) for name in listed}):
         issues.append(_issue("split_mismatch", problem))
     return issues
